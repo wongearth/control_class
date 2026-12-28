@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2-DOF Inverted Pendulum — Exact Energy-Conserving Dynamics</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --surface: #111827;
+      --border: #1e293b;
+      --border-hi: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --indigo: #6366f1;
+      --indigo-hi: #818cf8;
+      --amber: #f59e0b;
+      --emerald: #10b981;
+      --cyan: #06b6d4;
+      --rose: #f43f5e;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Full-viewport flex row: LEFT = visuals (~70%), RIGHT = minimal GUI (~30%) */
+    .app {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* =====================================================================
+       LEFT: ANIMATION CANVAS (70% H) + 3 MINI-PLOTS (30% H)
+       ===================================================================== */
+    .left-pane {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: #050912;
+      border-right: 1px solid var(--border);
+    }
+
+    .stage-wrap {
+      position: relative;
+      flex: 0 0 70%;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    #simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+    #simCanvas:active { cursor: grabbing; }
+
+    /* Compact floating telemetry bar (top overlay of canvas) */
+    .hud-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+
+    .telemetry-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 12px;
+      background: rgba(11, 15, 25, 0.88);
+      border: 1px solid var(--border-hi);
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      backdrop-filter: blur(6px);
+    }
+
+    .tel-item { display: inline-flex; align-items: baseline; gap: 4px; }
+    .tel-k { color: var(--dim); font-size: 0.65rem; }
+    .tel-v { font-weight: 600; color: #fff; min-width: 42px; text-align: right; }
+    .c-ind { color: #a5b4fc; }
+    .c-amb { color: #fcd34d; }
+    .c-cyn { color: #67e8f9; }
+    .c-em { color: #6ee7b7; }
+    .c-rose { color: #fda4af; }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.69rem;
+      font-weight: 600;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid var(--border-hi);
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+    .mode-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+    .mode-pill.free { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
+    .mode-pill.free .dot { background: #10b981; }
+    .mode-pill.pid { background: rgba(99, 102, 241, 0.2); border-color: rgba(99, 102, 241, 0.55); color: #c7d2fe; }
+    .mode-pill.pid .dot { background: #818cf8; }
+    .mode-pill.paused { background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a; }
+    .mode-pill.paused .dot { background: #fbbf24; }
+
+    .drag-hint {
+      position: absolute;
+      bottom: 8px;
+      right: 12px;
+      font-size: 0.66rem;
+      color: var(--dim);
+      pointer-events: none;
+    }
+
+    /* Floating Transfer Function Overlay */
+    .tf-overlay {
+      position: absolute;
+      top: 48px;
+      left: 12px;
+      width: min(490px, calc(100% - 24px));
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(99, 102, 241, 0.55);
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(10px);
+      display: none;
+      z-index: 15;
+    }
+    .tf-overlay.open { display: block; }
+
+    .tf-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .tf-title { font-size: 0.78rem; font-weight: 700; color: #fff; }
+    .tf-close {
+      background: transparent;
+      border: 1px solid var(--border-hi);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 0.68rem;
+      cursor: pointer;
+    }
+    .tf-close:hover { color: #fff; border-color: #64748b; }
+
+    .tf-body {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .tf-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      background: #060b16;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 10px;
+    }
+    .frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      line-height: 1.15;
+      padding: 0 2px;
+    }
+    .frac .num { border-bottom: 1.5px solid #94a3b8; padding: 0 4px 2px; width: 100%; text-align: center; }
+    .frac .den { padding: 2px 4px 0; width: 100%; text-align: center; }
+    .tf-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.69rem; color: var(--muted); }
+
+    /* Compact Mini-Plots Row (30% height, 3 side-by-side) */
+    .plots-wrap {
+      flex: 0 0 30%;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      padding: 8px 10px 10px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+
+    .plot-box {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: #050912;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .plot-label {
+      position: absolute;
+      top: 5px;
+      left: 8px;
+      font-size: 0.65rem;
+      font-weight: 600;
+      color: var(--muted);
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .plot-label .sw { width: 7px; height: 7px; border-radius: 50%; }
+
+    .plot-box canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* =====================================================================
+       RIGHT: MINIMAL COMPACT GUI SIDEBAR (~30%, zero scroll)
+       ===================================================================== */
+    .right-pane {
+      flex: 0 0 325px;
+      max-width: 35vw;
+      min-width: 265px;
+      height: 100%;
+      background: var(--surface);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      overflow: hidden;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { font-size: 0.87rem; font-weight: 700; letter-spacing: -0.01em; color: #fff; }
+    .brand span { font-family: var(--font-mono); font-size: 0.64rem; color: var(--emerald); }
+
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+    }
+    .group:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .g-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.64rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--dim);
+    }
+
+    /* Model toggle */
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.69rem;
+      font-weight: 600;
+      padding: 5px 4px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .seg button.active { background: var(--indigo); color: #fff; }
+
+    /* Compact slider rows */
+    .s-row {
+      display: grid;
+      grid-template-columns: 60px 1fr 50px;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.72rem;
+    }
+    .s-row label { color: #cbd5e1; white-space: nowrap; }
+    .s-row input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      background: transparent;
+      cursor: pointer;
+    }
+    .s-row input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: #334155; }
+    .s-row input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--indigo); border: 1.5px solid #e0e7ff;
+      margin-top: -4px;
+    }
+
+    input[type="number"] {
+      width: 100%;
+      background: #060a14;
+      border: 1px solid var(--border-hi);
+      border-radius: 5px;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      padding: 3px 5px;
+      text-align: right;
+    }
+    input[type="number"]:focus { outline: none; border-color: var(--indigo); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+
+    .field { display: flex; flex-direction: column; gap: 2px; }
+    .field label { font-size: 0.64rem; color: var(--muted); }
+    .field input { text-align: center; }
+
+    /* Buttons */
+    .btn {
+      width: 100%;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-family: var(--font-sans);
+      font-size: 0.73rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.12s ease, transform 0.06s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+
+    .btn-amber { background: var(--amber); color: #090d16; }
+    .btn-amber:hover { background: #fbbf24; }
+    .btn-indigo { background: var(--indigo); color: #fff; }
+    .btn-indigo:hover { background: var(--indigo-hi); }
+    .btn-ghost { background: #1e293b; color: #e2e8f0; border-color: var(--border-hi); font-size: 0.7rem; padding: 6px 8px; }
+    .btn-ghost:hover { background: #334155; }
+    .btn-tf { background: rgba(99, 102, 241, 0.14); color: #c7d2fe; border-color: rgba(99, 102, 241, 0.4); font-size: 0.71rem; padding: 6px 8px; }
+    .btn-tf:hover { background: rgba(99, 102, 241, 0.26); }
+    .btn-nudge { background: rgba(6, 182, 212, 0.12); color: #67e8f9; border-color: rgba(6, 182, 212, 0.35); font-size: 0.7rem; padding: 6px 8px; }
+    .btn-nudge:hover { background: rgba(6, 182, 212, 0.22); }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn-stack { display: flex; flex-direction: column; gap: 5px; }
+
+    @media (max-width: 820px) {
+      .right-pane { flex: 0 0 265px; padding: 10px; }
+      .telemetry-strip { gap: 7px; font-size: 0.66rem; padding: 4px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+
+    <!-- LEFT: 2D Canvas Animation + 3 Compact Real-Time Mini-Plots -->
+    <main class="left-pane">
+      <div class="stage-wrap">
+        <canvas id="simCanvas"></canvas>
+
+        <!-- Single-Row Live Telemetry Overlay -->
+        <div class="hud-top">
+          <div class="telemetry-strip">
+            <span class="tel-item"><span class="tel-k">t</span><span id="telT" class="tel-v">0.00s</span></span>
+            <span class="tel-item"><span class="tel-k">θ</span><span id="telTheta" class="tel-v c-ind">15.0°</span></span>
+            <span class="tel-item"><span class="tel-k">x</span><span id="telX" class="tel-v c-amb">0.00m</span></span>
+            <span class="tel-item"><span class="tel-k" id="telULab">F</span><span id="telU" class="tel-v c-cyn">0.0N</span></span>
+            <span class="tel-item"><span class="tel-k">E</span><span id="telE" class="tel-v c-em">0.000J</span></span>
+            <span class="tel-item"><span class="tel-k">ΔE</span><span id="telDE" class="tel-v c-em">0.0000</span></span>
+          </div>
+          <div id="modePill" class="mode-pill free">
+            <span class="dot"></span>
+            <span id="modeText">Free Sim (Conservative)</span>
+          </div>
+        </div>
+
+        <div class="drag-hint">Drag cart or bob directly</div>
+
+        <!-- Floating Transfer Function Card -->
+        <div id="tfOverlay" class="tf-overlay" role="dialog" aria-label="Linearized Transfer Function">
+          <div class="tf-head">
+            <span id="tfTitle" class="tf-title">Linearized Transfer Function (θ = 0)</span>
+            <button id="btnCloseTf" class="tf-close" type="button">Close</button>
+          </div>
+          <div id="tfBody" class="tf-body"></div>
+        </div>
+      </div>
+
+      <!-- 3 Side-by-Side Compact Real-Time Mini-Plots (30% height) -->
+      <div class="plots-wrap">
+        <div class="plot-box">
+          <div class="plot-label"><span class="sw" style="background:#818cf8;"></span>Angle θ(t) [deg]</div>
+          <canvas id="thetaChart"></canvas>
+        </div>
+        <div class="plot-box">
+          <div class="plot-label"><span class="sw" style="background:#fbbf24;"></span>Base Pos x(t) [m]</div>
+          <canvas id="xChart"></canvas>
+        </div>
+        <div class="plot-box">
+          <div class="plot-label"><span class="sw" style="background:#10b981;"></span>Total Energy E(t) [J]</div>
+          <canvas id="eChart"></canvas>
+        </div>
+      </div>
+    </main>
+
+    <!-- RIGHT: Minimal Compact Control Sidebar (Zero Scroll) -->
+    <aside class="right-pane">
+      <div class="brand">
+        <h1>2-DOF Inverted Pendulum</h1>
+        <span id="dofTag">RK4 · Δt=1ms</span>
+      </div>
+
+      <!-- Model Mode -->
+      <div class="group">
+        <div class="g-title"><span>Base Model</span><span id="uTag" style="color:#6ee7b7;font-family:var(--font-mono);">u = F (N)</span></div>
+        <div class="seg">
+          <button id="btnCartMode" class="active" type="button">Cart (M &gt; 0)</button>
+          <button id="btnMasslessMode" type="button">Massless (M = 0)</button>
+        </div>
+      </div>
+
+      <!-- Physical Parameters -->
+      <div class="group">
+        <div class="g-title"><span>Parameters</span></div>
+        <div class="s-row">
+          <label for="sM">m (kg)</label>
+          <input id="sM" type="range" min="0.1" max="5" step="0.1" value="0.5" />
+          <input id="nM" type="number" min="0.1" max="5" step="0.1" value="0.5" />
+        </div>
+        <div class="s-row">
+          <label for="sCartM">M (kg)</label>
+          <input id="sCartM" type="range" min="0" max="5" step="0.1" value="1.0" />
+          <input id="nCartM" type="number" min="0" max="5" step="0.1" value="1.0" />
+        </div>
+        <div class="s-row">
+          <label for="sG">g (m/s²)</label>
+          <input id="sG" type="range" min="1" max="20" step="0.01" value="9.81" />
+          <input id="nG" type="number" min="1" max="20" step="0.01" value="9.81" />
+        </div>
+        <div class="s-row">
+          <label for="sL">l (m)</label>
+          <input id="sL" type="range" min="0.3" max="2.5" step="0.05" value="1.0" />
+          <input id="nL" type="number" min="0.3" max="2.5" step="0.05" value="1.0" />
+        </div>
+      </div>
+
+      <!-- Initial Conditions (2x2 Grid) -->
+      <div class="group">
+        <div class="g-title"><span>Initial Conditions</span></div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="icTheta">θ₀ (deg)</label>
+            <input id="icTheta" type="number" min="-180" max="180" step="1" value="15" />
+          </div>
+          <div class="field">
+            <label for="icOmega">ω₀ (rad/s)</label>
+            <input id="icOmega" type="number" min="-10" max="10" step="0.1" value="0" />
+          </div>
+          <div class="field">
+            <label for="icX">x₀ (m)</label>
+            <input id="icX" type="number" min="-3.8" max="3.8" step="0.1" value="0" />
+          </div>
+          <div class="field">
+            <label for="icVx">ẋ₀ (m/s)</label>
+            <input id="icVx" type="number" min="-5" max="5" step="0.1" value="0" />
+          </div>
+        </div>
+      </div>
+
+      <!-- PID Controller (3-Column Grid) -->
+      <div class="group">
+        <div class="g-title"><span>PID Controller</span></div>
+        <div class="grid-3">
+          <div class="field">
+            <label for="kp">Kp</label>
+            <input id="kp" type="number" step="1" value="45" />
+          </div>
+          <div class="field">
+            <label for="ki">Ki</label>
+            <input id="ki" type="number" step="0.5" value="2" />
+          </div>
+          <div class="field">
+            <label for="kd">Kd</label>
+            <input id="kd" type="number" step="0.5" value="15" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="group btn-stack">
+        <button id="btnTf" class="btn btn-tf" type="button">Show Transfer Function</button>
+        <button id="btnFree" class="btn btn-amber" type="button">▶ Start Free Sim (No Input)</button>
+        <button id="btnPid" class="btn btn-indigo" type="button">⚡ Apply PID Control</button>
+        <div class="s-row">
+          <label for="sPush">Push Δv</label>
+          <input id="sPush" type="range" min="0.1" max="3.0" step="0.1" value="0.4" />
+          <input id="nPush" type="number" min="0.1" max="3.0" step="0.1" value="0.4" />
+        </div>
+        <div class="btn-row">
+          <button id="btnPushL" class="btn btn-nudge" type="button">← Push L</button>
+          <button id="btnPushR" class="btn btn-nudge" type="button">Push R →</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnPause" class="btn btn-ghost" type="button">Pause</button>
+          <button id="btnReset" class="btn btn-ghost" type="button">Reset</button>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ===================================================================
+      // CONSTANTS & STATE
+      // Exact energy-conserving RK4 with dt = 0.001 s (~16 substeps/frame)
+      // ===================================================================
+      const RAIL = 4.0;          // ±4.0 m horizontal rail
+      const DT = 0.001;          // Fixed RK4 sub-step (1 ms)
+      const SAMPLE_DT = 0.025;
+      const MAX_HIST = 440;
+      const MAX_TRAIL = 36;
+
+      const params = { m: 0.5, M: 1.0, g: 9.81, l: 1.0 };
+      const pid = { kp: 45, ki: 2, kd: 15, integral: 0 };
+
+      // 4-state vector: [theta, omega, x, xdot]
+      // theta = 0 is straight UP, positive theta is clockwise:
+      // x_b = x + l*sin(theta), y_b = l*cos(theta)
+      const state = { theta: (15 * Math.PI) / 180, omega: 0, x: 0, vx: 0, u: 0, t: 0 };
+      let E0 = 0;                // Reference initial total mechanical energy
+
+      let mode = 'free';         // Default: Free conservative simulation
+      let paused = false;
+      let lastTs = null;
+      let acc = 0;
+      let sampleAcc = 0;
+      let history = [];
+      let bobTrail = [];
+      let baseTrail = [];
+      let dragging = null;       // null | 'base' | 'bob'
+      let pushStrength = 0.4;    // Default gentle push kick (m/s)
+      let nudgeFlash = { dir: 0, timer: 0 };
+      let geom = { ppm: 100, ox: 300, trackY: 260, pivotY: 230, cartX: 300, cartW: 72, cartH: 24, bobX: 300, bobY: 130, bobR: 13 };
+
+      // ===================================================================
+      // DOM ELEMENTS
+      // ===================================================================
+      const simCanvas = document.getElementById('simCanvas');
+      const simCtx = simCanvas.getContext('2d');
+      const thetaChart = document.getElementById('thetaChart');
+      const thetaCtx = thetaChart.getContext('2d');
+      const xChart = document.getElementById('xChart');
+      const xCtx = xChart.getContext('2d');
+      const eChart = document.getElementById('eChart');
+      const eCtx = eChart.getContext('2d');
+
+      const telT = document.getElementById('telT');
+      const telTheta = document.getElementById('telTheta');
+      const telX = document.getElementById('telX');
+      const telULab = document.getElementById('telULab');
+      const telU = document.getElementById('telU');
+      const telE = document.getElementById('telE');
+      const telDE = document.getElementById('telDE');
+      const modePill = document.getElementById('modePill');
+      const modeText = document.getElementById('modeText');
+      const uTag = document.getElementById('uTag');
+
+      const tfOverlay = document.getElementById('tfOverlay');
+      const tfTitle = document.getElementById('tfTitle');
+      const tfBody = document.getElementById('tfBody');
+      const btnTf = document.getElementById('btnTf');
+      const btnCloseTf = document.getElementById('btnCloseTf');
+
+      const btnCartMode = document.getElementById('btnCartMode');
+      const btnMasslessMode = document.getElementById('btnMasslessMode');
+      const sM = document.getElementById('sM'), nM = document.getElementById('nM');
+      const sCartM = document.getElementById('sCartM'), nCartM = document.getElementById('nCartM');
+      const sG = document.getElementById('sG'), nG = document.getElementById('nG');
+      const sL = document.getElementById('sL'), nL = document.getElementById('nL');
+      const icTheta = document.getElementById('icTheta');
+      const icOmega = document.getElementById('icOmega');
+      const icX = document.getElementById('icX');
+      const icVx = document.getElementById('icVx');
+      const inpKp = document.getElementById('kp');
+      const inpKi = document.getElementById('ki');
+      const inpKd = document.getElementById('kd');
+
+      const btnFree = document.getElementById('btnFree');
+      const btnPid = document.getElementById('btnPid');
+      const sPush = document.getElementById('sPush'), nPush = document.getElementById('nPush');
+      const btnPushL = document.getElementById('btnPushL');
+      const btnPushR = document.getElementById('btnPushR');
+      const btnPause = document.getElementById('btnPause');
+      const btnReset = document.getElementById('btnReset');
+
+      // ===================================================================
+      // HELPERS & EXACT TOTAL MECHANICAL ENERGY
+      // ===================================================================
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const isCart = () => params.M > 0.001;
+
+      function wrapAngle(a) {
+        let r = a % (2 * Math.PI);
+        if (r > Math.PI) r -= 2 * Math.PI;
+        if (r < -Math.PI) r += 2 * Math.PI;
+        return r;
+      }
+
+      // Exact Lagrangian Mechanical Energy:
+      // T = 0.5*(M+m)*xdot^2 + m*l*xdot*omega*cos(theta) + 0.5*m*l^2*omega^2
+      // V = m*g*l*cos(theta)
+      function computeEnergy(th, om, vx) {
+        const { m, M, g, l } = params;
+        const T = 0.5 * (M + m) * vx * vx + m * l * vx * om * Math.cos(th) + 0.5 * m * l * l * om * om;
+        const V = m * g * l * Math.cos(th);
+        return T + V;
+      }
+
+      function sizeCanvas(canvas) {
+        const r = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(1, Math.floor(r.width * dpr));
+        const h = Math.max(1, Math.floor(r.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        return { w: r.width, h: r.height, dpr };
+      }
+
+      // ===================================================================
+      // EXACT 2-DOF LAGRANGIAN EQUATIONS OF MOTION (ZERO DAMPING IN FREE SIM)
+      // ===================================================================
+      function controlLaw(th, om, x, vx, integ) {
+        if (mode !== 'pid') return 0;
+        const e = wrapAngle(th);
+        const uAng = pid.kp * e + pid.ki * integ + pid.kd * om;
+        const uPos = -1.2 * x - 1.5 * vx;
+        if (isCart()) {
+          return clamp((params.M + params.m) * (uAng * 0.65) + 4.5 * uPos, -75, 75);
+        }
+        return clamp(uAng + 0.12 * uPos, -40, 40);
+      }
+
+      function derivs(th, om, vx, u) {
+        const s = Math.sin(th);
+        const c = Math.cos(th);
+        const { m, M, g, l } = params;
+
+        if (!isCart()) {
+          // Massless Base model (M = 0, kinematic base acceleration u = x_ddot)
+          const xdd = u;
+          const thdd = (g * s - u * c) / l;
+          return { dTh: om, dOm: thdd, dX: vx, dVx: xdd };
+        }
+
+        // Exact Coupled Cart-Pendulum model (M > 0, force input F = u)
+        // D = M + m * sin(theta)^2
+        // x_ddot = (F + m*l*omega^2*sin(theta) - m*g*sin(theta)*cos(theta)) / D
+        // theta_ddot = ((M+m)*g*sin(theta) - cos(theta)*(F + m*l*omega^2*sin(theta))) / (l*D)
+        const D = M + m * s * s;
+        const F_plus_cent = u + m * l * om * om * s;
+        const xdd = (F_plus_cent - m * g * s * c) / D;
+        const thdd = ((M + m) * g * s - c * F_plus_cent) / (l * D);
+        return { dTh: om, dOm: thdd, dX: vx, dVx: xdd };
+      }
+
+      function rk4Step(dt) {
+        const { theta: th, omega: om, x, vx } = state;
+        if (mode === 'pid') {
+          pid.integral = clamp(pid.integral + wrapAngle(th) * dt, -2.5, 2.5);
+        }
+
+        const u1 = controlLaw(th, om, x, vx, pid.integral);
+        const k1 = derivs(th, om, vx, u1);
+
+        const th2 = th + 0.5 * dt * k1.dTh;
+        const om2 = om + 0.5 * dt * k1.dOm;
+        const x2 = x + 0.5 * dt * k1.dX;
+        const vx2 = vx + 0.5 * dt * k1.dVx;
+        const u2 = controlLaw(th2, om2, x2, vx2, pid.integral);
+        const k2 = derivs(th2, om2, vx2, u2);
+
+        const th3 = th + 0.5 * dt * k2.dTh;
+        const om3 = om + 0.5 * dt * k2.dOm;
+        const x3 = x + 0.5 * dt * k2.dX;
+        const vx3 = vx + 0.5 * dt * k2.dVx;
+        const u3 = controlLaw(th3, om3, x3, vx3, pid.integral);
+        const k3 = derivs(th3, om3, vx3, u3);
+
+        const th4 = th + dt * k3.dTh;
+        const om4 = om + dt * k3.dOm;
+        const x4 = x + dt * k3.dX;
+        const vx4 = vx + dt * k3.dVx;
+        const u4 = controlLaw(th4, om4, x4, vx4, pid.integral);
+        const k4 = derivs(th4, om4, vx4, u4);
+
+        state.theta += (dt / 6) * (k1.dTh + 2 * k2.dTh + 2 * k3.dTh + k4.dTh);
+        state.omega += (dt / 6) * (k1.dOm + 2 * k2.dOm + 2 * k3.dOm + k4.dOm);
+        state.x += (dt / 6) * (k1.dX + 2 * k2.dX + 2 * k3.dX + k4.dX);
+        state.vx += (dt / 6) * (k1.dVx + 2 * k2.dVx + 2 * k3.dVx + k4.dVx);
+        state.u = u1;
+        state.t += dt;
+
+        // Perfect elastic reflection at rail end-stops (±4 m) to preserve energy
+        if (state.x > RAIL) { state.x = RAIL; if (state.vx > 0) state.vx = -state.vx; }
+        if (state.x < -RAIL) { state.x = -RAIL; if (state.vx < 0) state.vx = -state.vx; }
+      }
+
+      // ===================================================================
+      // UI UPDATES & TRANSFER FUNCTION OVERLAY
+      // ===================================================================
+      function updateModelUI() {
+        const cart = isCart();
+        btnCartMode.classList.toggle('active', cart);
+        btnMasslessMode.classList.toggle('active', !cart);
+        uTag.textContent = cart ? 'u = F (N)' : 'u = ẍ (m/s²)';
+        telULab.textContent = cart ? 'F' : 'ẍ';
+        E0 = computeEnergy(state.theta, state.omega, state.vx);
+        updateTfOverlay();
+        updateTelemetry();
+      }
+
+      function updateModeUI() {
+        modePill.className = 'mode-pill';
+        if (paused) { modePill.classList.add('paused'); modeText.textContent = 'Paused'; }
+        else if (mode === 'free') { modePill.classList.add('free'); modeText.textContent = 'Free Sim (Conservative)'; }
+        else if (mode === 'pid') { modePill.classList.add('pid'); modeText.textContent = 'PID Control Active'; }
+        else { modeText.textContent = 'Idle'; }
+      }
+
+      function updateTelemetry() {
+        const deg = (wrapAngle(state.theta) * 180) / Math.PI;
+        const E = computeEnergy(state.theta, state.omega, state.vx);
+        const dE = E - E0;
+        telT.textContent = `${state.t.toFixed(2)}s`;
+        telTheta.textContent = `${deg.toFixed(1)}°`;
+        telX.textContent = `${state.x.toFixed(2)}m`;
+        telU.textContent = isCart() ? `${state.u.toFixed(1)}N` : `${state.u.toFixed(1)}`;
+        telE.textContent = `${E.toFixed(3)}J`;
+        telDE.textContent = `${dE >= 0 ? '+' : ''}${dE.toFixed(4)}`;
+        telDE.className = Math.abs(dE) < 0.01 ? 'tel-v c-em' : 'tel-v c-rose';
+      }
+
+      function updateTfOverlay() {
+        const { m, M, g, l } = params;
+        if (!isCart()) {
+          const p = Math.sqrt(g / l).toFixed(3);
+          tfTitle.textContent = 'Linearized Model — Massless Base (M = 0)';
+          tfBody.innerHTML = `
+            <div class="tf-row">Nonlinear: θ̈ = (g·sinθ − u·cosθ) / l</div>
+            <div class="tf-row">Linear (θ ≈ 0): l·θ̈ − g·θ = −ẍ</div>
+            <div class="tf-row" style="color:#a5b4fc;">
+              <span>G(s) =</span>
+              <span class="frac"><span class="num">Θ(s)</span><span class="den">X(s)</span></span>
+              <span>=</span>
+              <span class="frac"><span class="num">−s²</span><span class="den">l·s² − g</span></span>
+              <span>=</span>
+              <span class="frac" style="color:#6ee7b7;"><span class="num">−${(1 / l).toFixed(2)}·s²</span><span class="den">s² − ${(g / l).toFixed(2)}</span></span>
+            </div>
+            <div class="tf-meta"><span>Poles: <strong style="color:#fb7185;">±${p} rad/s</strong></span><span>Zeros: <strong style="color:#fcd34d;">0, 0</strong></span></div>
+          `;
+        } else {
+          const pSq = ((M + m) * g) / (M * l);
+          const p = Math.sqrt(pSq).toFixed(3);
+          tfTitle.textContent = `Linearized Model — Cart-Pendulum (M = ${M.toFixed(1)} kg)`;
+          tfBody.innerHTML = `
+            <div class="tf-row">Linear (θ ≈ 0): (M+m)ẍ + mlθ̈ = F &nbsp;•&nbsp; lθ̈ − gθ = −ẍ</div>
+            <div class="tf-row" style="color:#a5b4fc;">
+              <span class="frac"><span class="num">Θ(s)</span><span class="den">F(s)</span></span>
+              <span>=</span>
+              <span class="frac"><span class="num">−1 / (M·l)</span><span class="den">s² − (M+m)g / (M·l)</span></span>
+              <span>=</span>
+              <span class="frac" style="color:#6ee7b7;"><span class="num">−${(1 / (M * l)).toFixed(2)}</span><span class="den">s² − ${pSq.toFixed(2)}</span></span>
+            </div>
+            <div class="tf-row" style="color:#67e8f9;">
+              <span class="frac"><span class="num">Θ(s)</span><span class="den">X(s)</span></span>
+              <span>=</span>
+              <span class="frac"><span class="num">−s²</span><span class="den">l·s² − g</span></span>
+              <span>=</span>
+              <span class="frac"><span class="num">−${(1 / l).toFixed(2)}·s²</span><span class="den">s² − ${(g / l).toFixed(2)}</span></span>
+            </div>
+            <div class="tf-meta"><span>Poles (Θ/F): <strong style="color:#fb7185;">±${p} rad/s</strong></span><span>Open-loop: Unstable</span></div>
+          `;
+        }
+      }
+
+      function applyIC() {
+        const thDeg = parseFloat(icTheta.value) || 0;
+        const om = parseFloat(icOmega.value) || 0;
+        const x0 = clamp(parseFloat(icX.value) || 0, -RAIL, RAIL);
+        const vx0 = parseFloat(icVx.value) || 0;
+        state.theta = (thDeg * Math.PI) / 180;
+        state.omega = om;
+        state.x = x0;
+        state.vx = vx0;
+        state.u = 0;
+        state.t = 0;
+        pid.integral = 0;
+        sampleAcc = 0;
+        E0 = computeEnergy(state.theta, state.omega, state.vx);
+        history = [{ t: 0, th: thDeg, x: x0, E: E0 }];
+        bobTrail = [];
+        baseTrail = [];
+        updateTelemetry();
+      }
+
+      function readPid() {
+        pid.kp = parseFloat(inpKp.value) || 0;
+        pid.ki = parseFloat(inpKi.value) || 0;
+        pid.kd = parseFloat(inpKd.value) || 0;
+      }
+
+      // ===================================================================
+      // RENDER: HIGH-DPI 2D WHEELED ROBOT BASE & PENDULUM
+      // ===================================================================
+      function drawSim() {
+        const { w, h, dpr } = sizeCanvas(simCanvas);
+        const ctx = simCtx;
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        ctx.fillStyle = '#050912';
+        ctx.fillRect(0, 0, w, h);
+
+        const ppm = Math.min((w - 72) / (RAIL * 2), h / 2.4, 120);
+        const ox = w * 0.5;
+        const trackY = h * 0.74;
+
+        // Engineering grid
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.36)';
+        ctx.lineWidth = 1;
+        const step = ppm * 0.5;
+        for (let gx = ox % step; gx < w; gx += step) {
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+        }
+        for (let gy = trackY % step; gy < h; gy += step) {
+          ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+        }
+
+        // Rail track & ±4 m end-stops
+        const lx = ox - RAIL * ppm;
+        const rx = ox + RAIL * ppm;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(lx - 9, trackY - 16, 9, 22);
+        ctx.fillRect(rx, trackY - 16, 9, 22);
+
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath(); ctx.moveTo(lx, trackY); ctx.lineTo(rx, trackY); ctx.stroke();
+
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        for (let m = -4; m <= 4; m++) {
+          const tx = ox + m * ppm;
+          ctx.strokeStyle = m === 0 ? '#cbd5e1' : '#475569';
+          ctx.lineWidth = m === 0 ? 1.5 : 1;
+          ctx.beginPath(); ctx.moveTo(tx, trackY + 3); ctx.lineTo(tx, trackY + 10); ctx.stroke();
+          ctx.fillStyle = m === 0 ? '#f1f5f9' : '#64748b';
+          ctx.fillText(`${m}m`, tx, trackY + 22);
+        }
+
+        // Cart & Pendulum geometry
+        const cartX = ox + state.x * ppm;
+        const cartW = isCart() ? clamp(58 + params.M * 8, 58, 92) : 64;
+        const cartH = isCart() ? clamp(20 + params.M * 2, 20, 28) : 18;
+        const wheelR = 7;
+        const pivotY = trackY - wheelR * 2 - cartH + 4;
+        const rodPx = clamp(params.l * ppm * 0.9, 52, trackY - 46);
+        const bobX = cartX + rodPx * Math.sin(state.theta);
+        const bobY = pivotY - rodPx * Math.cos(state.theta);
+        const bobR = clamp(10 + params.m * 1.8, 10, 22);
+
+        geom = { ppm, ox, trackY, pivotY, cartX, cartW, cartH, bobX, bobY, bobR };
+
+        // Fading horizontal base trail
+        for (let i = 1; i < baseTrail.length; i++) {
+          const a = (i / baseTrail.length) * 0.5;
+          ctx.strokeStyle = `rgba(251, 191, 36, ${a})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(baseTrail[i - 1], trackY - wheelR);
+          ctx.lineTo(baseTrail[i], trackY - wheelR);
+          ctx.stroke();
+        }
+
+        // Fading bob trail
+        for (let i = 1; i < bobTrail.length; i++) {
+          const a = (i / bobTrail.length) * 0.45;
+          ctx.strokeStyle = `rgba(129, 140, 248, ${a})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(bobTrail[i - 1].x, bobTrail[i - 1].y);
+          ctx.lineTo(bobTrail[i].x, bobTrail[i].y);
+          ctx.stroke();
+        }
+
+        // Vertical reference line
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(cartX, pivotY); ctx.lineTo(cartX, pivotY - rodPx - 20); ctx.stroke();
+        ctx.restore();
+
+        // Force / Acceleration arrow on base
+        if (Math.abs(state.u) > 0.25) {
+          const dir = Math.sign(state.u);
+          const len = clamp(Math.abs(state.u) * (isCart() ? 1.4 : 2.5), 18, 86);
+          const ay = pivotY + cartH * 0.45;
+          const x0 = cartX + dir * (cartW / 2 + 4);
+          const x1 = x0 + dir * len;
+          ctx.strokeStyle = '#10b981';
+          ctx.fillStyle = '#10b981';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(x0, ay); ctx.lineTo(x1, ay); ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x1, ay);
+          ctx.lineTo(x1 - dir * 8, ay - 5);
+          ctx.lineTo(x1 - dir * 8, ay + 5);
+          ctx.closePath(); ctx.fill();
+        }
+
+        // Brief disturbance arrow flash when Push L / Push R is clicked
+        if (nudgeFlash.timer > 0) {
+          const dir = nudgeFlash.dir;
+          const alpha = clamp(nudgeFlash.timer / 0.35, 0, 1);
+          const len = clamp(24 + pushStrength * 18, 26, 78);
+          const ay = pivotY - 8;
+          const x0 = cartX - dir * (cartW / 2 + 8 + len);
+          const x1 = cartX - dir * (cartW / 2 + 6);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = '#06b6d4';
+          ctx.fillStyle = '#06b6d4';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath(); ctx.moveTo(x0, ay); ctx.lineTo(x1, ay); ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x1, ay);
+          ctx.lineTo(x1 - dir * 9, ay - 5.5);
+          ctx.lineTo(x1 - dir * 9, ay + 5.5);
+          ctx.closePath(); ctx.fill();
+          ctx.restore();
+        }
+
+        // Wheeled robot base
+        ctx.fillStyle = isCart() ? '#1e293b' : 'rgba(30, 41, 59, 0.5)';
+        ctx.strokeStyle = isCart() ? '#fbbf24' : '#64748b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(cartX - cartW / 2, pivotY, cartW, cartH, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Rotating wheels
+        const wheelOffset = cartW * 0.3;
+        const wheelAngle = state.x * ppm / wheelR;
+        [-wheelOffset, wheelOffset].forEach((off) => {
+          const wx = cartX + off;
+          const wy = trackY - wheelR;
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wheelR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.lineTo(wx + Math.cos(wheelAngle) * wheelR * 0.8, wy + Math.sin(wheelAngle) * wheelR * 0.8);
+          ctx.stroke();
+        });
+
+        // Pendulum rod
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cartX, pivotY);
+        ctx.lineTo(bobX, bobY);
+        ctx.stroke();
+
+        // Pivot joint
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(cartX, pivotY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pendulum bob
+        const bobGrad = ctx.createRadialGradient(bobX - bobR * 0.3, bobY - bobR * 0.3, 2, bobX, bobY, bobR);
+        bobGrad.addColorStop(0, '#a5b4fc');
+        bobGrad.addColorStop(1, '#4f46e5');
+        ctx.fillStyle = bobGrad;
+        ctx.strokeStyle = '#e0e7ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(bobX, bobY, bobR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // ===================================================================
+      // RENDER: COMPACT REAL-TIME MINI-PLOTS
+      // ===================================================================
+      function drawMiniPlot(canvas, ctx, getVal, color, fixedLo, fixedHi, refLine) {
+        const { w, h, dpr } = sizeCanvas(canvas);
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        ctx.fillStyle = '#050912';
+        ctx.fillRect(0, 0, w, h);
+
+        const padL = 34, padR = 8, padT = 22, padB = 8;
+        const pw = Math.max(10, w - padL - padR);
+        const ph = Math.max(10, h - padT - padB);
+
+        let lo = fixedLo, hi = fixedHi;
+        if (lo === null || hi === null) {
+          lo = Infinity; hi = -Infinity;
+          for (const pt of history) {
+            const v = getVal(pt);
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+          if (refLine !== undefined) {
+            if (refLine < lo) lo = refLine;
+            if (refLine > hi) hi = refLine;
+          }
+          if (!isFinite(lo)) { lo = -10; hi = 10; }
+          const span = Math.max(refLine !== undefined ? 1.5 : 20, hi - lo);
+          const mid = 0.5 * (lo + hi);
+          lo = mid - span * 0.6;
+          hi = mid + span * 0.6;
+        }
+
+        // Reference dashed line (0 for θ/x, E0 for Energy)
+        const ref = refLine !== undefined ? refLine : 0;
+        if (ref >= lo && ref <= hi) {
+          const y0 = padT + ph * (1 - (ref - lo) / (hi - lo));
+          ctx.strokeStyle = refLine !== undefined ? 'rgba(16,185,129,0.28)' : '#1e293b';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(padL + pw, y0); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = '9px ui-monospace, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText(hi.toFixed(1), padL - 4, padT);
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lo.toFixed(1), padL - 4, padT + ph);
+
+        if (history.length > 1) {
+          const tMax = history[history.length - 1].t;
+          const tMin = Math.max(0, tMax - 11);
+          const span = Math.max(11, tMax - tMin);
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          let started = false;
+          for (const pt of history) {
+            if (pt.t < tMin) continue;
+            const x = padL + ((pt.t - tMin) / span) * pw;
+            const y = padT + ph * (1 - (clamp(getVal(pt), lo, hi) - lo) / (hi - lo));
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // ===================================================================
+      // DIRECT MOUSE / TOUCH DRAGGING
+      // ===================================================================
+      function pointerPos(e) {
+        const r = simCanvas.getBoundingClientRect();
+        const p = e.touches ? e.touches[0] : e;
+        return { x: p.clientX - r.left, y: p.clientY - r.top };
+      }
+
+      function onDown(e) {
+        const p = pointerPos(e);
+        if (Math.hypot(p.x - geom.bobX, p.y - geom.bobY) <= geom.bobR + 14) dragging = 'bob';
+        else if (Math.abs(p.x - geom.cartX) <= geom.cartW / 2 + 12 && Math.abs(p.y - (geom.pivotY + geom.cartH / 2)) <= 28) dragging = 'base';
+      }
+      function onMove(e) {
+        if (!dragging) return;
+        const p = pointerPos(e);
+        if (dragging === 'base') {
+          const nx = clamp((p.x - geom.ox) / geom.ppm, -RAIL, RAIL);
+          state.vx = (nx - state.x) * 10;
+          state.x = nx;
+          icX.value = nx.toFixed(2);
+        } else {
+          state.theta = Math.atan2(p.x - geom.cartX, geom.pivotY - p.y);
+          state.omega = 0;
+          icTheta.value = ((wrapAngle(state.theta) * 180) / Math.PI).toFixed(1);
+        }
+        E0 = computeEnergy(state.theta, state.omega, state.vx);
+        updateTelemetry();
+      }
+      function onUp() { dragging = null; }
+
+      simCanvas.addEventListener('mousedown', onDown);
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      simCanvas.addEventListener('touchstart', (e) => { onDown(e); if (dragging) e.preventDefault(); }, { passive: false });
+      window.addEventListener('touchmove', (e) => { if (dragging) { onMove(e); e.preventDefault(); } }, { passive: false });
+      window.addEventListener('touchend', onUp);
+
+      // ===================================================================
+      // ANIMATION LOOP
+      // ===================================================================
+      function loop(ts) {
+        if (lastTs === null) lastTs = ts;
+        const fdt = Math.min(0.05, (ts - lastTs) / 1000);
+        lastTs = ts;
+
+        if (nudgeFlash.timer > 0) nudgeFlash.timer = Math.max(0, nudgeFlash.timer - fdt);
+
+        if (mode !== 'idle' && !paused && !dragging) {
+          acc += fdt;
+          while (acc >= DT) { rk4Step(DT); acc -= DT; }
+          sampleAcc += fdt;
+          if (sampleAcc >= SAMPLE_DT) {
+            sampleAcc = 0;
+            const E = computeEnergy(state.theta, state.omega, state.vx);
+            history.push({ t: state.t, th: (wrapAngle(state.theta) * 180) / Math.PI, x: state.x, E });
+            if (history.length > MAX_HIST) history.shift();
+            bobTrail.push({ x: geom.bobX, y: geom.bobY });
+            if (bobTrail.length > MAX_TRAIL) bobTrail.shift();
+            baseTrail.push(geom.cartX);
+            if (baseTrail.length > MAX_TRAIL) baseTrail.shift();
+          }
+          updateTelemetry();
+        }
+
+        drawSim();
+        drawMiniPlot(thetaChart, thetaCtx, (d) => d.th, '#818cf8', null, null);
+        drawMiniPlot(xChart, xCtx, (d) => d.x, '#fbbf24', -RAIL, RAIL);
+        drawMiniPlot(eChart, eCtx, (d) => d.E, '#10b981', null, null, E0);
+
+        requestAnimationFrame(loop);
+      }
+
+      // ===================================================================
+      // EVENT LISTENERS
+      // ===================================================================
+      function bindPair(slider, num, fn) {
+        slider.addEventListener('input', () => { num.value = slider.value; fn(parseFloat(slider.value)); });
+        num.addEventListener('change', () => {
+          const v = parseFloat(num.value);
+          if (!isNaN(v)) { slider.value = v; fn(v); }
+        });
+      }
+
+      bindPair(sM, nM, (v) => { params.m = Math.max(0.1, v); E0 = computeEnergy(state.theta, state.omega, state.vx); updateTfOverlay(); });
+      bindPair(sCartM, nCartM, (v) => { params.M = clamp(v, 0, 5); updateModelUI(); });
+      bindPair(sG, nG, (v) => { params.g = Math.max(0.1, v); E0 = computeEnergy(state.theta, state.omega, state.vx); updateTfOverlay(); });
+      bindPair(sL, nL, (v) => { params.l = Math.max(0.1, v); E0 = computeEnergy(state.theta, state.omega, state.vx); updateTfOverlay(); });
+      bindPair(sPush, nPush, (v) => { pushStrength = clamp(v, 0.1, 3.0); });
+
+      [inpKp, inpKi, inpKd].forEach((el) => el.addEventListener('change', readPid));
+
+      btnCartMode.addEventListener('click', () => {
+        if (params.M < 0.1) params.M = 1.0;
+        sCartM.value = nCartM.value = params.M.toFixed(1);
+        updateModelUI();
+      });
+      btnMasslessMode.addEventListener('click', () => {
+        params.M = 0;
+        sCartM.value = nCartM.value = '0.0';
+        updateModelUI();
+      });
+
+      btnTf.addEventListener('click', () => { updateTfOverlay(); tfOverlay.classList.toggle('open'); });
+      btnCloseTf.addEventListener('click', () => tfOverlay.classList.remove('open'));
+
+      btnFree.addEventListener('click', () => {
+        applyIC();
+        mode = 'free';
+        paused = false;
+        btnPause.textContent = 'Pause';
+        updateModeUI();
+      });
+
+      btnPid.addEventListener('click', () => {
+        readPid();
+        if (mode === 'idle') applyIC();
+        pid.integral = 0;
+        mode = 'pid';
+        paused = false;
+        btnPause.textContent = 'Pause';
+        updateModeUI();
+      });
+
+      btnPushL.addEventListener('click', () => {
+        state.vx -= pushStrength;
+        nudgeFlash = { dir: -1, timer: 0.35 };
+        E0 = computeEnergy(state.theta, state.omega, state.vx);
+        if (mode === 'idle') { mode = 'free'; paused = false; updateModeUI(); }
+      });
+      btnPushR.addEventListener('click', () => {
+        state.vx += pushStrength;
+        nudgeFlash = { dir: 1, timer: 0.35 };
+        E0 = computeEnergy(state.theta, state.omega, state.vx);
+        if (mode === 'idle') { mode = 'free'; paused = false; updateModeUI(); }
+      });
+
+      btnPause.addEventListener('click', () => {
+        if (mode === 'idle') return;
+        paused = !paused;
+        btnPause.textContent = paused ? 'Resume' : 'Pause';
+        updateModeUI();
+      });
+
+      btnReset.addEventListener('click', () => {
+        mode = 'free';
+        paused = false;
+        btnPause.textContent = 'Pause';
+        applyIC();
+        updateModeUI();
+      });
+
+      window.addEventListener('load', () => {
+        applyIC();
+        readPid();
+        updateModelUI();
+        updateModeUI();
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>
